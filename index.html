@@ -1,0 +1,868 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Calepignage des Déstratificateurs — Mode IA</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; line-height: 1.6; color: #222; background: #f6f7f9; padding: 20px; max-width: 1200px; margin: 0 auto; }
+    h1 { text-align: center; margin-bottom: 16px; color: #1f2937; font-size: 2rem; }
+    .button-container { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; align-items: center; }
+    button { padding: 10px 14px; background: #2563eb; color: #fff; border: 0; border-radius: 8px; cursor: pointer; font-weight: 600; }
+    button:hover { background: #1d4ed8; }
+    button:disabled { background: #94a3b8; cursor: not-allowed; }
+    #dropArea { border: 2px dashed #94a3b8; border-radius: 10px; padding: 26px; text-align: center; margin: 14px 0; background: #fff; }
+    #dropArea:hover { border-color: #2563eb; background: #f3f4f6; }
+    #canvasContainer { position: relative; border: 1px solid #e5e7eb; border-radius: 10px; min-height: 420px; background: #fff; box-shadow: 0 6px 18px rgba(0,0,0,.06); overflow: hidden; }
+    canvas { display: block; }
+    #zoneForm, #zonesList { background: #fff; border-radius: 10px; padding: 16px; margin-top: 16px; box-shadow: 0 6px 18px rgba(0,0,0,.06); }
+    .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+    label { font-weight: 600; color: #1f2937; }
+    input[type="text"], input[type="number"] { padding: 10px 12px; border: 1px solid #e5e7eb; border-radius: 8px; min-width: 220px; }
+    .zone-item { background: #f9fafb; border: 1px solid #e5e7eb; padding: 10px 12px; border-radius: 8px; display: flex; justify-content: space-between; align-items: center; margin-top: 8px; }
+    .zone-item.selected { background: #eff6ff; border-color: #2563eb; }
+    .delete-btn { background: #ef4444; }
+    .delete-btn:hover { background: #dc2626; }
+    .edit-btn { background: #f59e0b; }
+    .edit-btn:hover { background: #d97706; }
+    .notification { position: fixed; top: 20px; right: 20px; background: #2563eb; color: #fff; padding: 12px 14px; border-radius: 10px; box-shadow: 0 10px 24px rgba(0,0,0,.12); display: none; font-weight: 600; }
+    .notif-show { display: inline-flex; align-items: center; gap: 10px; }
+    .chip { display: inline-flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 999px; background: #eff6ff; border: 1px solid #bfdbfe; color: #1e40af; font-weight: 600; }
+    .hint { color: #6b7280; font-size: .9rem; }
+    .export-btn { background: #059669; }
+    .export-btn:hover { background: #047857; }
+
+    /* Curseur flottant personnalisé */
+    #pointer {
+      position: absolute;
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background: rgba(37, 99, 235, 0.8);
+      pointer-events: none;
+      transform: translate(-50%, -50%);
+      display: none;
+      z-index: 10;
+    }
+    canvas {
+    cursor: crosshair;
+  }
+  </style>
+</head>
+<body>
+  <h1>Outil Calepignage des Déstratificateurs — <span class="chip">Mode IA</span></h1>
+
+  <div id="notification" class="notification"></div>
+
+  <div class="button-container">
+    <button id="startBtn" onclick="startDrawing()" disabled>Commencer le dessin</button>
+    <button id="finishBtn" onclick="finishPolygon()" disabled>Terminer le polygone</button>
+    <button onclick="clearDrawing()">Effacer tout</button>
+    <input type="file" id="imageUpload" accept="image/*" style="display:none;" />
+    <button onclick="document.getElementById('imageUpload').click()">Choisir une image</button>
+    <button id="exportBtn" class="export-btn" onclick="exportImage()" disabled>Exporter l'image</button>
+    <span class="chip">Placement IA homogène dans la zone</span>
+  </div>
+
+  <div id="dropArea" ondragover="handleDragOver(event)" ondrop="handleDrop(event)">
+    Glissez-déposez votre image ici ou cliquez sur « Choisir une image »
+  </div>
+
+  <div id="canvasContainer">
+    <canvas id="imageCanvas"></canvas>
+    <div id="pointer"></div>
+  </div>
+
+  <div id="zoneForm" style="display:none;">
+    <div class="row" style="margin-bottom:10px;">
+      <label for="zoneName">Nom de la zone</label>
+      <input type="text" id="zoneName" placeholder="Ex: 1" />
+      <label for="stratCount">Nombre de déstratificateurs</label>
+      <input type="number" id="stratCount" min="1" placeholder="Ex: 7" />
+      <button onclick="saveZone()">Enregistrer la zone</button>
+      <button id="cancelBtn" onclick="cancelEditing()" style="background: #6b7280;">Annuler</button>
+    </div>
+    <div class="hint">L'IA répartit automatiquement les déstratificateurs, sans chevauchement, à l'intérieur du polygone.</div>
+  </div>
+
+  <div id="zonesList" style="display:none;">
+    <h3>Zones</h3>
+    <div id="zonesContainer"></div>
+  </div>
+
+  <div id="galleryArea" style="display:none;">
+    <h3>Galerie d'images supplémentaires</h3>
+    <div style="text-align: center; margin-bottom: 16px;">
+      <input type="file" id="galleryUpload" accept="image/*" multiple style="display:none;" />
+      <button onclick="document.getElementById('galleryUpload').click()">Ajouter images à la galerie</button>
+    </div>
+    <div id="galleryDropArea" ondragover="handleGalleryDragOver(event)" ondrop="handleGalleryDrop(event)"
+         style="border: 2px dashed #94a3b8; border-radius: 10px; padding: 20px; text-align: center; margin: 14px 0; background: #fff; min-height: 100px;">
+      Glissez-déposez vos images supplémentaires ici
+    </div>
+    <div id="galleryContainer" style="display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px;"></div>
+    <button onclick="exportGallery()" style="margin-top: 16px;">Exporter la galerie</button>
+  </div>
+
+<script>
+let isDrawing=false, currentPoints=[], zones=[], canvas, ctx, img, imageLoaded=false;
+let galleryImages = [];
+let galleryVisible = false;
+let globalRadius = null; // Rayon global pour tous les déstratificateurs
+let selectedZoneIndex = -1; // Index de la zone sélectionnée (-1 = aucune sélection)
+let isEditing = false; // Mode édition d'une zone existante
+
+// Initialisation unique
+document.addEventListener('DOMContentLoaded', () => {
+  canvas = document.getElementById('imageCanvas');
+  ctx = canvas.getContext('2d');
+  document.getElementById('imageUpload').addEventListener('change', handleImageUpload);
+  document.getElementById('galleryUpload').addEventListener('change', handleGalleryUpload);
+  canvas.addEventListener('click', handleCanvasClick);
+  
+  // Curseur personnalisé
+  const pointer = document.getElementById('pointer');
+ canvas.addEventListener('mousemove', (e) => {
+  const rect = canvas.getBoundingClientRect();
+  const x = e.clientX - rect.left; // x en px relatifs au canvas/container
+  const y = e.clientY - rect.top;  // y en px relatifs au canvas/container
+  pointer.style.left = x + 'px';
+  pointer.style.top  = y + 'px';
+  pointer.style.display = 'block';
+});
+
+
+  canvas.addEventListener('mouseleave', () => {
+    pointer.style.display = 'none';
+  });
+});
+
+// Raccourci Ctrl+Z pour annuler le dernier point
+document.addEventListener('keydown', (e) => {
+  if (e.ctrlKey && e.key === 'z') {
+    if (isDrawing && currentPoints.length > 0) {
+      currentPoints.pop();
+      redrawCurrentPolygon();
+    }
+  }
+});
+
+// Fonction pour redessiner le polygone en cours
+function redrawCurrentPolygon() {
+  if(!img) return;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+  // Redessine toutes les zones existantes
+  for(let i = 0; i < zones.length; i++){
+    const z = zones[i];
+    
+    // Style différent pour la zone sélectionnée
+    if (i === selectedZoneIndex) {
+      ctx.fillStyle='rgba(251, 191, 36, .4)';
+      ctx.strokeStyle='#f59e0b';
+      ctx.lineWidth=3;
+    } else {
+      ctx.fillStyle='rgba(251, 191, 36, .28)';
+      ctx.strokeStyle='#2563eb';
+      ctx.lineWidth=2;
+    }
+    
+    ctx.beginPath();
+    ctx.moveTo(z.points[0].x, z.points[0].y);
+    for(let j=1; j<z.points.length; j++) ctx.lineTo(z.points[j].x, z.points[j].y);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    drawCircles(z.circles);
+  }
+
+  // Redessine le polygone en cours
+  if(currentPoints.length > 0){
+    ctx.beginPath();
+    ctx.moveTo(currentPoints[0].x, currentPoints[0].y);
+    for(let i=1; i<currentPoints.length; i++) ctx.lineTo(currentPoints[i].x, currentPoints[i].y);
+    ctx.strokeStyle='#2563eb';
+    ctx.lineWidth=2;
+    ctx.stroke();
+    
+    // Dessine les points
+    for(const pt of currentPoints){
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, 2.5, 0, Math.PI*2);
+      ctx.fillStyle = '#2563eb';
+      ctx.fill();
+      ctx.strokeStyle = '#1d4ed8';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+  }
+}
+
+// ----------------- Gestion image -----------------
+function handleImageUpload(e){ const file=e.target.files[0]; if(file && file.type.match('image.*')) loadImage(file); }
+function handleDragOver(e){ e.preventDefault(); e.stopPropagation(); }
+function handleDrop(e){ e.preventDefault(); e.stopPropagation(); const files=e.dataTransfer.files; if(files.length>0 && files[0].type.match('image.*')) loadImage(files[0]); }
+
+function loadImage(file){
+  const reader = new FileReader();
+  reader.onload = ev => {
+    img = new Image();
+    img.onload = () => {
+      imageLoaded = true; setupCanvas();
+      document.getElementById('dropArea').style.display='none';
+      document.getElementById('startBtn').disabled=false;
+      document.getElementById('galleryArea').style.display='block';
+      notify('Image chargée. Cliquez « Commencer le dessin ».');
+    };
+    img.src = ev.target.result;
+  };
+  reader.readAsDataURL(file);
+}
+
+function setupCanvas(){
+  if(!img) return;
+  const container = document.getElementById('canvasContainer');
+  const maxWidth = container.clientWidth - 40;
+  const maxHeight = 420;
+  let w = img.width, h = img.height;
+  if(w > maxWidth){ h = (maxWidth/w)*h; w = maxWidth; }
+  if(h > maxHeight){ w = (maxHeight/h)*w; h = maxHeight; }
+  canvas.width = w; canvas.height = h; ctx.drawImage(img,0,0,w,h);
+}
+
+// ----------------- Dessin polygone -----------------
+function startDrawing(){
+  if(!imageLoaded){ notify("Chargez d'abord une image.", true); return; }
+  isDrawing = true; 
+  currentPoints = [];
+  selectedZoneIndex = -1; // Désélectionner toute zone
+  isEditing = false;
+  document.getElementById('startBtn').disabled=true; 
+  document.getElementById('finishBtn').disabled=false;
+  document.getElementById('cancelBtn').style.display = 'inline-block';
+  notify('Cliquez pour placer les sommets du polygone.');
+  renderZones(); // Mettre à jour l'affichage des zones
+}
+
+function handleCanvasClick(e){
+  if(!imageLoaded) return;
+  
+  const rect = canvas.getBoundingClientRect();
+  const sx = canvas.width / rect.width, sy = canvas.height / rect.height;
+  const x = (e.clientX - rect.left) * sx; 
+  const y = (e.clientY - rect.top) * sy;
+
+  // Si on n'est pas en mode dessin, vérifier si on clique sur une zone existante
+  if (!isDrawing) {
+    // Vérifier si on clique sur une zone existante
+    for (let i = 0; i < zones.length; i++) {
+      if (isPointInPolygon(x, y, zones[i].points)) {
+        selectZone(i);
+        return;
+      }
+    }
+    // Si on clique en dehors de toute zone, désélectionner
+    if (selectedZoneIndex !== -1) {
+      selectedZoneIndex = -1;
+      redrawAll();
+      renderZones();
+    }
+    return;
+  }
+
+  // Mode dessin - ajouter un point
+  currentPoints.push({x, y});
+  redrawCurrentPolygon();
+}
+
+function finishPolygon(){
+  if(currentPoints.length < 3){ notify('Un polygone doit avoir au moins 3 points.', true); return; }
+  isDrawing=false;
+  
+  // Fermer le polygone
+  ctx.beginPath();
+  ctx.moveTo(currentPoints[0].x, currentPoints[0].y);
+  for(let i=1;i<currentPoints.length;i++) ctx.lineTo(currentPoints[i].x,currentPoints[i].y);
+  ctx.closePath();
+  
+  ctx.fillStyle = 'rgba(251, 191, 36, .28)';
+  ctx.fill();
+  ctx.strokeStyle='#2563eb';
+  ctx.lineWidth=2;
+  ctx.stroke();
+  
+  document.getElementById('zoneForm').style.display='block';
+  document.getElementById('finishBtn').disabled=true;
+}
+
+// ----------------- Sélection et édition des zones -----------------
+function selectZone(index) {
+  selectedZoneIndex = index;
+  redrawAll();
+  renderZones();
+  
+  // Remplir le formulaire avec les données de la zone sélectionnée
+  const zone = zones[index];
+  document.getElementById('zoneName').value = zone.name;
+  document.getElementById('stratCount').value = zone.stratCount;
+  
+  // Afficher le formulaire en mode édition
+  document.getElementById('zoneForm').style.display = 'block';
+  document.getElementById('cancelBtn').style.display = 'inline-block';
+  isEditing = true;
+  
+  notify(`Zone "${zone.name}" sélectionnée. Modifiez les valeurs et cliquez "Enregistrer la zone".`);
+}
+
+function cancelEditing() {
+  // Réinitialiser le formulaire
+  document.getElementById('zoneName').value = '';
+  document.getElementById('stratCount').value = '';
+  document.getElementById('zoneForm').style.display = 'none';
+  document.getElementById('cancelBtn').style.display = 'none';
+  
+  // Réinitialiser les variables
+  selectedZoneIndex = -1;
+  isEditing = false;
+  isDrawing = false;
+  currentPoints = [];
+  
+  // Réactiver le bouton de démarrage
+  document.getElementById('startBtn').disabled = false;
+  document.getElementById('finishBtn').disabled = true;
+  
+  // Redessiner sans sélection
+  redrawAll();
+  renderZones();
+}
+
+// ----------------- Utilitaires géométriques -----------------
+function isPointInPolygon(x,y,poly){
+  let inside=false; for(let i=0,j=poly.length-1;i<poly.length;j=i++){
+    const xi=poly[i].x, yi=poly[i].y, xj=poly[j].x, yj=poly[j].y;
+    const intersect=((yi>y)!=(yj>y)) && (x < (xj-xi)*(y-yi)/(yj-yi) + xi);
+    if(intersect) inside=!inside;
+  } return inside;
+}
+function getBBox(poly){
+  let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity;
+  for(const p of poly){ minX=Math.min(minX,p.x); minY=Math.min(minY,p.y); maxX=Math.max(maxX,p.x); maxY=Math.max(maxY,p.y); }
+  return {minX,minY,maxX,maxY,width:maxX-minX,height:maxY-minY};
+}
+function dist2(a,b){ const dx=a.x-b.x, dy=a.y-b.y; return dx*dx+dy*dy; }
+function segDist(x,y,ax,ay,bx,by){ const vx=bx-ax, vy=by-ay; const wx=x-ax, wy=y-ay; const c1 = vx*wx + vy*wy; if(c1<=0) return Math.hypot(x-ax,y-ay); const c2 = vx*vx + vy*vy; if(c2<=c1) return Math.hypot(x-bx,y-by); const t=c1/c2; const px=ax+t*vx, py=ay+t*vy; return Math.hypot(x-px,y-py); }
+function minEdgeDistance(pt, poly){ let m=Infinity; for(let i=0;i<poly.length;i++){ const a=poly[i], b=poly[(i+1)%poly.length]; m=Math.min(m, segDist(pt.x,pt.y,a.x,a.y,b.x,b.y)); } return m; }
+
+// ----------------- IA placement sans chevauchement -----------------
+function iaPlaceCentersNoOverlap(poly, N, opts={}) {
+  const bbox = getBBox(poly);
+  const maxIters = opts.iterations || 20; 
+  const sampleCount = opts.samples || Math.max(1500, N*150);
+  const repelIters = opts.repelIterations || 15;
+  const repelStrength = opts.repelStrength || 0.5;
+
+  const samples = [];
+  for (let k = 0; k < sampleCount; k++) {
+    let tries = 0, x, y;
+    do { x = bbox.minX + Math.random()*bbox.width; y = bbox.minY + Math.random()*bbox.height; tries++; } 
+    while(!isPointInPolygon(x,y,poly) && tries<50);
+    if(isPointInPolygon(x,y,poly)) samples.push({x,y});
+  }
+  if(samples.length===0) return {positions:[], radius:8};
+
+  const centers = [];
+  const cols = Math.ceil(Math.sqrt(N*(bbox.width/bbox.height)));
+  const rows = Math.ceil(N/cols);
+  const dx = bbox.width/(cols+1), dy = bbox.height/(rows+1);
+  for(let r=1;r<=rows;r++){
+    for(let c=1;c<=cols;c++){
+      if(centers.length>=N) break;
+      const x = bbox.minX + c*dx, y = bbox.minY + r*dy;
+      if(isPointInPolygon(x,y,poly)) centers.push({x,y});
+    }
+  }
+  while(centers.length<N){
+    const x = bbox.minX + Math.random()*bbox.width;
+    const y = bbox.minY + Math.random()*bbox.height;
+    if(isPointInPolygon(x,y,poly)) centers.push({x,y});
+  }
+
+  // Lloyd itératif
+  for(let it=0; it<maxIters; it++){
+    const sumx = new Array(N).fill(0), sumy = new Array(N).fill(0), count = new Array(N).fill(0);
+    for(const s of samples){
+      let minD=Infinity, idx=0;
+      for(let i=0;i<N;i++){ const d=dist2(s, centers[i]); if(d<minD){minD=d; idx=i;} }
+      sumx[idx]+=s.x; sumy[idx]+=s.y; count[idx]++;
+    }
+    for(let i=0;i<N;i++){
+      if(count[i]>0){ centers[i].x=sumx[i]/count[i]; centers[i].y=sumy[i]/count[i]; }
+      if(!isPointInPolygon(centers[i].x, centers[i].y, poly)){
+        let nearest=centers[i], minDist=Infinity;
+        for(let j=0;j<poly.length;j++){
+          const a=poly[j], b=poly[(j+1)%poly.length];
+          const d = segDist(centers[i].x, centers[i].y, a.x, a.y, b.x, b.y);
+          if(d<minDist){ minDist=d; const vx=b.x-a.x, vy=b.y-a.y, wx=centers[i].x-a.x, wy=centers[i].y-a.y; const t=Math.max(0,Math.min(1,(vx*wx+vy*wy)/(vx*vx+vy*vy))); nearest={x:a.x+t*vx,y:a.y+t*vy}; }
+        }
+        centers[i]=nearest;
+      }
+    }
+  }
+
+  // Répulsion
+  for(let iter=0; iter<repelIters; iter++){
+    for(let i=0;i<N;i++){
+      for(let j=i+1;j<N;j++){
+        let dx = centers[j].x - centers[i].x, dy = centers[j].y - centers[i].y;
+        const dist = Math.hypot(dx,dy); if(dist===0) continue;
+        const minDist = Math.min(dist*0.5,15);
+        if(dist<minDist){
+          const offset=(minDist-dist)*repelStrength/2;
+          const ox=dx/dist*offset, oy=dy/dist*offset;
+          centers[i].x-=ox; centers[i].y-=oy; centers[j].x+=ox; centers[j].y+=oy;
+          if(!isPointInPolygon(centers[i].x,centers[i].y,poly)){ centers[i].x+=ox; centers[i].y+=oy; }
+          if(!isPointInPolygon(centers[j].x,centers[j].y,poly)){ centers[j].x-=ox; centers[j].y-=oy; }
+        }
+      }
+    }
+  }
+
+  // Rayon - maintenant calculé globalement
+  let minPair = Infinity;
+  for(let i=0;i<N;i++){ for(let j=i+1;j<N;j++){ const d=Math.sqrt(dist2(centers[i],centers[j])); if(d<minPair) minPair=d; } }
+  if(!isFinite(minPair)) minPair=Math.min(bbox.width,bbox.height);
+  let radius = minPair*0.45;
+  radius = Math.min(radius, ...centers.map(c => minEdgeDistance(c,poly)*0.9));
+  radius = Math.max(4,radius);
+
+  return {positions:centers, radius};
+}
+
+// ----------------- Dessin cercles -----------------
+function drawCircles(circles){
+  for(let i=0;i<circles.length;i++){
+    const c = circles[i];
+    ctx.beginPath();
+    ctx.arc(c.x, c.y, c.radius, 0, Math.PI*2);
+    ctx.fillStyle = 'rgba(37,99,235,0.6)';
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(0,0,0,0.8)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 4]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+}
+
+function drawIAPlacement(poly, N){
+  const {positions, radius} = iaPlaceCentersNoOverlap(poly, N, {iterations: 12, samples: Math.max(1000, N*100)});
+  const circles = positions.map(p => ({x:p.x, y:p.y, radius}));
+  drawCircles(circles);
+  return circles;
+}
+
+// ----------------- Calcul du rayon global -----------------
+function calculateGlobalRadius() {
+  if (zones.length === 0) return null;
+  
+  let minRadius = Infinity;
+  
+  for (const zone of zones) {
+    // Calculer le rayon maximal possible pour cette zone
+    const {positions, radius} = iaPlaceCentersNoOverlap(zone.points, zone.stratCount, {iterations: 12, samples: Math.max(1000, zone.stratCount*100)});
+    
+    if (radius < minRadius) {
+      minRadius = radius;
+    }
+  }
+  
+  return minRadius;
+}
+
+// ----------------- Redessiner toutes les zones avec le rayon global -----------------
+function redrawAllZonesWithGlobalRadius() {
+  if (globalRadius === null) return;
+  
+  for (const zone of zones) {
+    // Recréer les positions avec le rayon global
+    const {positions} = iaPlaceCentersNoOverlap(zone.points, zone.stratCount, {iterations: 12, samples: Math.max(1000, zone.stratCount*100)});
+    zone.circles = positions.map(p => ({x:p.x, y:p.y, radius: globalRadius}));
+  }
+  
+  redrawAll();
+}
+
+// ----------------- Gestion zones -----------------
+function saveZone(){
+  const name = document.getElementById('zoneName').value.trim();
+  const n = parseInt(document.getElementById('stratCount').value,10);
+  if(!name || !Number.isFinite(n) || n<1){ notify('Renseignez un nom et un nombre valide.', true); return; }
+  
+  let circles;
+  
+  if (isEditing && selectedZoneIndex !== -1) {
+    // Mode édition - mettre à jour la zone existante
+    circles = drawIAPlacement(zones[selectedZoneIndex].points, n);
+    zones[selectedZoneIndex].name = name;
+    zones[selectedZoneIndex].stratCount = n;
+    zones[selectedZoneIndex].circles = circles;
+    
+    notify(`Zone "${name}" mise à jour avec ${circles.length} déstratificateurs.`);
+  } else {
+    // Mode création - nouvelle zone
+    circles = drawIAPlacement(currentPoints, n);
+    const zone = { name, stratCount: n, points: [...currentPoints], circles };
+    zones.push(zone); 
+    
+    notify(`Zone "${name}" enregistrée avec ${circles.length} déstratificateurs.`);
+  }
+  
+  // Calculer le nouveau rayon global
+  globalRadius = calculateGlobalRadius();
+  
+  // Redessiner toutes les zones avec le nouveau rayon global
+  redrawAllZonesWithGlobalRadius();
+  
+  renderZones();
+  
+  // RÉINITIALISATION IMPORTANTE
+  currentPoints = [];
+  isDrawing = false;
+  isEditing = false;
+  selectedZoneIndex = -1;
+  
+  document.getElementById('zoneName').value=''; 
+  document.getElementById('stratCount').value='';
+  document.getElementById('zoneForm').style.display='none'; 
+  document.getElementById('cancelBtn').style.display = 'none';
+  document.getElementById('startBtn').disabled=false;
+  document.getElementById('finishBtn').disabled=true;
+  document.getElementById('exportBtn').disabled = false;
+}
+
+function renderZones(){
+  const container = document.getElementById('zonesContainer');
+  container.innerHTML='';
+  zones.forEach((z,i)=>{
+    const el = document.createElement('div'); 
+    el.className = i === selectedZoneIndex ? 'zone-item selected' : 'zone-item';
+    el.innerHTML=`<div><strong>${z.name}</strong> — ${z.circles.length}/${z.stratCount} (rayon: ${z.circles[0]?.radius?.toFixed(1) || 'N/A'}px)</div>
+                  <div>
+                    <button class="edit-btn" onclick="selectZone(${i})">Modifier</button>
+                    <button class="delete-btn" onclick="deleteZone(${i})">Supprimer</button>
+                  </div>`;
+    container.appendChild(el);
+  });
+  document.getElementById('zonesList').style.display=zones.length > 0 ? 'block' : 'none';
+}
+
+function deleteZone(idx){ 
+  if(!confirm('Supprimer cette zone ?')) return; 
+  zones.splice(idx,1); 
+  
+  // Si on supprime la zone sélectionnée, réinitialiser la sélection
+  if (selectedZoneIndex === idx) {
+    selectedZoneIndex = -1;
+    document.getElementById('zoneForm').style.display = 'none';
+    document.getElementById('cancelBtn').style.display = 'none';
+    isEditing = false;
+  }
+  
+  // Recalculer le rayon global après suppression
+  if (zones.length > 0) {
+    globalRadius = calculateGlobalRadius();
+    redrawAllZonesWithGlobalRadius();
+  } else {
+    globalRadius = null;
+    redrawAll();
+  }
+  
+  renderZones(); 
+  if (zones.length === 0) {
+    document.getElementById('exportBtn').disabled = true;
+  }
+}
+
+function redrawAll(){
+  ctx.clearRect(0,0,canvas.width,canvas.height); 
+  if(img) ctx.drawImage(img,0,0,canvas.width,canvas.height);
+  
+  for(let i = 0; i < zones.length; i++){
+    const z = zones[i];
+    
+    // Style différent pour la zone sélectionnée
+    if (i === selectedZoneIndex) {
+      ctx.fillStyle='rgba(251, 191, 36, .4)';
+      ctx.strokeStyle='#f59e0b';
+      ctx.lineWidth=3;
+    } else {
+      ctx.fillStyle='rgba(251, 191, 36, .28)';
+      ctx.strokeStyle='#2563eb';
+      ctx.lineWidth=2;
+    }
+    
+    ctx.beginPath(); 
+    ctx.moveTo(z.points[0].x,z.points[0].y);
+    for(let j=1;j<z.points.length;j++) ctx.lineTo(z.points[j].x, z.points[j].y);
+    ctx.closePath(); 
+    ctx.fill();
+    ctx.stroke();
+    drawCircles(z.circles);
+  }
+}
+
+function clearDrawing(){
+  if(!confirm('Tout effacer ?')) return;
+  isDrawing=false; currentPoints=[]; zones=[]; globalRadius = null;
+  selectedZoneIndex = -1;
+  isEditing = false;
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  document.getElementById('zoneForm').style.display='none';
+  document.getElementById('zonesList').style.display='none';
+  document.getElementById('startBtn').disabled=true; 
+  document.getElementById('finishBtn').disabled=true;
+  document.getElementById('exportBtn').disabled = true;
+  document.getElementById('zonesContainer').innerHTML=''; 
+  document.getElementById('dropArea').style.display='block';
+  document.getElementById('imageUpload').value=''; 
+  document.getElementById('galleryArea').style.display='none';
+  if(img) {
+    ctx.drawImage(img,0,0,canvas.width,canvas.height);
+  } else {
+    canvas.width=0; 
+    canvas.height=0;
+  }
+}
+
+// ----------------- Exportation d'image -----------------
+function exportImage() {
+  if (!img || zones.length === 0) {
+    notify("Aucune zone à exporter.", true);
+    return;
+  }
+
+  const exportCanvas = document.createElement('canvas');
+  const exportCtx = exportCanvas.getContext('2d');
+  
+  exportCanvas.width = img.width;
+  exportCanvas.height = img.height;
+  
+  exportCtx.drawImage(img, 0, 0, img.width, img.height);
+  
+  for (const z of zones) {
+    exportCtx.fillStyle = 'rgba(251, 191, 36, .28)';
+    exportCtx.beginPath();
+    exportCtx.moveTo(z.points[0].x * (img.width / canvas.width), z.points[0].y * (img.height / canvas.height));
+    for (let i = 1; i < z.points.length; i++) {
+      exportCtx.lineTo(
+        z.points[i].x * (img.width / canvas.width), 
+        z.points[i].y * (img.height / canvas.height)
+      );
+    }
+    exportCtx.closePath();
+    exportCtx.fill();
+    
+    exportCtx.strokeStyle = '#2563eb';
+    exportCtx.lineWidth = 2 * (img.width / canvas.width);
+    exportCtx.stroke();
+    
+    for (const c of z.circles) {
+      const x = c.x * (img.width / canvas.width);
+      const y = c.y * (img.height / canvas.height);
+      const radius = c.radius * (img.width / canvas.width);
+      
+      exportCtx.beginPath();
+      exportCtx.arc(x, y, radius, 0, Math.PI * 2);
+      exportCtx.fillStyle = 'rgba(37, 99, 235, 0.6)';
+      exportCtx.fill();
+      
+      exportCtx.strokeStyle = 'rgba(0, 0, 0, 0.8)';
+      exportCtx.lineWidth = 2 * (img.width / canvas.width);
+      exportCtx.setLineDash([6, 4]);
+      exportCtx.stroke();
+      exportCtx.setLineDash([]);
+    }
+  }
+  
+  const link = document.createElement('a');
+  link.download = 'calepignage-destratificateurs.png';
+  link.href = exportCanvas.toDataURL('image/png');
+  link.click();
+  
+  notify('Image exportée avec succès!');
+}
+
+function notify(msg, isError=false){
+  const n = document.getElementById('notification');
+  n.textContent = msg; n.style.background = isError? '#ef4444' : '#2563eb';
+  n.classList.add('notif-show');
+  setTimeout(()=>{ n.classList.remove('notif-show'); }, isError? 5000 : 3500);
+}
+
+// ----------------- Fonctions galerie -----------------
+function handleGalleryUpload(e) {
+  const files = e.target.files;
+  if (files.length > 0) {
+    for (let i = 0; i < files.length; i++) {
+      if (files[i].type.match('image.*')) {
+        addImageToGallery(files[i]);
+      }
+    }
+  }
+}
+
+function handleGalleryDragOver(e) {
+  e.preventDefault();
+  e.stopPropagation();
+  e.dataTransfer.dropEffect = 'copy';
+}
+
+function handleGalleryDrop(e) {
+  e.preventDefault();
+  e.stopPropagation();
+  
+  const files = e.dataTransfer.files;
+  if (files.length > 0) {
+    for (let i = 0; i < files.length; i++) {
+      if (files[i].type.match('image.*')) {
+        addImageToGallery(files[i]);
+      }
+    }
+  }
+}
+
+function addImageToGallery(file) {
+  const reader = new FileReader();
+  reader.onload = function(e) {
+    const imgData = {
+      src: e.target.result,
+      name: file.name,
+      type: file.type
+    };
+    galleryImages.push(imgData);
+    renderGallery();
+  };
+  reader.readAsDataURL(file);
+}
+
+function renderGallery() {
+  const container = document.getElementById('galleryContainer');
+  container.innerHTML = '';
+  
+  galleryImages.forEach((imgData, index) => {
+    const imgElement = document.createElement('div');
+    imgElement.style.position = 'relative';
+    imgElement.style.margin = '5px';
+    
+    imgElement.innerHTML = `
+      <img src="${imgData.src}" style="max-width: 150px; max-height: 150px; border: 1px solid #ccc;">
+      <button onclick="removeGalleryImage(${index})" style="position: absolute; top: 0; right: 0; background: #ef4444; color: white; border: none; border-radius: 50%; width: 20px; height: 20px; font-size: 12px;">×</button>
+    `;
+    
+    container.appendChild(imgElement);
+  });
+}
+
+function removeGalleryImage(index) {
+  galleryImages.splice(index, 1);
+  renderGallery();
+}
+
+function exportGallery() {
+  if (galleryImages.length === 0) {
+    notify('Aucune image dans la galerie à exporter.', true);
+    return;
+  }
+  
+  notify('Organisation et export de la galerie en cours...');
+  
+  const images = [];
+  let loadedCount = 0;
+  
+  galleryImages.forEach((imgData, index) => {
+    const img = new Image();
+    img.onload = function() {
+      images.push({
+        img: img,
+        width: img.width,
+        height: img.height,
+        aspectRatio: img.width / img.height
+      });
+      
+      loadedCount++;
+      
+      if (loadedCount === galleryImages.length) {
+        const exportCanvas = document.createElement('canvas');
+        const exportCtx = exportCanvas.getContext('2d');
+        
+        exportCanvas.width = 1200;
+        exportCanvas.height = 800;
+        exportCtx.fillStyle = 'white';
+        exportCtx.fillRect(0, 0, exportCanvas.width, exportCanvas.height);
+        
+        placeImagesAutomatically(exportCtx, images, exportCanvas.width, exportCanvas.height);
+        
+        const link = document.createElement('a');
+        link.download = 'galerie-organisee.png';
+        link.href = exportCanvas.toDataURL('image/png');
+        link.click();
+        
+        notify('Galerie organisée et exportée avec succès!');
+      }
+    };
+    img.onerror = function() {
+      loadedCount++;
+      console.error("Erreur de chargement d'image");
+      if (loadedCount === galleryImages.length && images.length === 0) {
+        notify("Erreur lors du chargement des images", true);
+      }
+    };
+    img.src = imgData.src;
+  });
+}
+
+function placeImagesAutomatically(ctx, images, totalWidth, totalHeight) {
+  if (images.length === 0) return;
+  
+  const padding = 10;
+  const rows = Math.ceil(Math.sqrt(images.length * totalHeight / totalWidth));
+  const cols = Math.ceil(images.length / rows);
+  
+  let currentIndex = 0;
+  let y = padding;
+  
+  for (let row = 0; row < rows; row++) {
+    const remainingRows = rows - row;
+    const remainingHeight = totalHeight - y - (remainingRows + 1) * padding;
+    const rowHeight = remainingHeight / remainingRows;
+    
+    let x = padding;
+    let rowImages = [];
+    let totalRatio = 0;
+    
+    for (let col = 0; col < cols && currentIndex < images.length; col++) {
+      const imgObj = images[currentIndex++];
+      rowImages.push(imgObj);
+      totalRatio += imgObj.width / imgObj.height;
+    }
+    
+    const availableWidth = totalWidth - (rowImages.length + 1) * padding;
+    
+    rowImages.forEach(imgObj => {
+      const imgRatio = imgObj.width / imgObj.height;
+      const imgWidth = (imgRatio / totalRatio) * availableWidth;
+      const imgHeight = rowHeight;
+      
+      ctx.drawImage(imgObj.img, x, y, imgWidth, imgHeight);
+      x += imgWidth + padding;
+    });
+    
+    y += rowHeight + padding;
+  }
+}
+</script>
+</body>
+</html>
